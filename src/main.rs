@@ -3,12 +3,59 @@
 mod types;
 mod trajectory;
 mod ik;
+mod networking;
 
+use networking::HandheldLink;
+use std::io::{self, Write};
+use std::thread;
+use std::time::{Duration, Instant};
 use crate::types::*;
 use crate::trajectory::*;
 
-pub fn main() {
-    println!("blah");
+fn main() {
+    print!("Enter handheld IP [default: handtop.local]: ");
+    let _ = io::stdout().flush();
+
+    let mut raw_ip = String::new();
+    let _ = io::stdin().read_line(&mut raw_ip);
+    let host = if raw_ip.trim().is_empty() {
+        "handtop.local"
+    } else {
+        raw_ip.trim()
+    };
+
+    // >500ms without a packet is treated as offline
+    let mut link = HandheldLink::new(host, Duration::from_millis(500));
+    let mut last_telemetry = Instant::now() - Duration::from_secs(1);
+    let mut was_connected = false;
+
+    loop {
+        // get newest packet
+        if let Some(msg) = link.get_new_message() {
+            println!("RX: {}", msg);
+            // TODO: parse the packet info and update quadruped
+        }
+
+        // failsafe for controller connection fail
+        let connected = link.is_connected();
+        if !connected {
+            if was_connected {
+                println!("WARNING: I am lazy and haven't made this yet");
+            }
+            // make quadruped go to rest mode then software trigger power_dist estop
+            // also change the comment above TODO
+        }
+        was_connected = connected;
+
+        // Send info to handheld every 200ms
+        if last_telemetry.elapsed() >= Duration::from_millis(200) {
+            last_telemetry = Instant::now();
+            link.send_message("FWD:0.15,SIDE:-0.05,HGT:0.220,ROT:0.000,VOLT:18.2,AMP:5.5");
+            // TODO make the information being sent..real
+        }
+
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 struct Quadruped {
