@@ -1,21 +1,30 @@
 #![allow(unused)] // this code is in development, ofc some of it is unused
 
+// Custom scripts
 mod types;
 mod trajectory;
 mod ik;
 mod networking;
 
+// Custom creates
+use crate::types::*;
+use crate::trajectory::*;
+
+// Misc
 use networking::HandheldLink;
 use std::io::{self, Write};
 use std::thread;
 use std::time::{Duration, Instant};
-use crate::types::*;
-use crate::trajectory::*;
+
+// Physics sim (always runs if on laptop in parallel to real robot)
+use mujoco_rs::prelude::*;
+use mujoco_rs::viewer::MjViewer;
 
 fn main() {
     print!("Enter handheld IP [default: handtop.local]: ");
     let _ = io::stdout().flush();
 
+    // Handheld connection stuff
     let mut raw_ip = String::new();
     let _ = io::stdin().read_line(&mut raw_ip);
     let host = if raw_ip.trim().is_empty() {
@@ -24,16 +33,37 @@ fn main() {
         raw_ip.trim()
     };
 
+    // MuJoCo XML loading stuff
+    let model = MjModel::from_xml("quadruped_mujoco.xml").expect("Failed to load model");
+    let mut data = MjData::new(&model);
+    // TODO NOTE THAT MUJOCO XML FILE WAS COPIED TO TARGET DEBUG NEAR EXE.
+    // CHANGES TO MAIN FILE WILL NOT CHANGE MUJOCO ENV UNLESS COPIED
+    // BACK OVER
+
+    // Quadruped instance
+    let mut quad = Quadruped::new();
+
+    let mut viewer = MjViewer::launch_passive(&model, 0)
+        .expect("Failed to launch viewer");
+
     // >500ms without a packet is treated as offline
     let mut link = HandheldLink::new(host, Duration::from_millis(500));
     let mut last_telemetry = Instant::now() - Duration::from_secs(1);
     let mut was_connected = false;
 
     loop {
+        // kill if MuJoCo viewer gets closed
+        if !viewer.running() {
+            break;
+        }
+
         // get newest packet
         if let Some(msg) = link.get_new_message() {
             println!("RX: {}", msg);
-            // TODO: parse the packet info and update quadruped
+            // TODO: parse the packet info and modify any properties on
+            // the quadruped necessary
+
+
         }
 
         // failsafe for controller connection fail
@@ -53,6 +83,34 @@ fn main() {
             link.send_message("FWD:0.15,SIDE:-0.05,HGT:0.220,ROT:0.000,VOLT:18.2,AMP:5.5");
             // TODO make the information being sent..real
         }
+
+        // Sync quadruped
+        quad.update();
+        let positions: [f32; 12] = quad.get_pose_array();
+        
+        // Put quadruped data onto MuJoCo data
+        // Shoulders
+        data.ctrl_mut()[0] = positions[0] as f64;
+        data.ctrl_mut()[3] = positions[1] as f64;
+        data.ctrl_mut()[6] = positions[2] as f64;
+        data.ctrl_mut()[9] = positions[3] as f64;
+
+        // Upper legs
+        data.ctrl_mut()[1] = positions[4] as f64;
+        data.ctrl_mut()[4] = positions[5] as f64;
+        data.ctrl_mut()[7] = positions[6] as f64;
+        data.ctrl_mut()[10] = positions[7] as f64;
+
+        // Lower legs
+        data.ctrl_mut()[2] = positions[8] as f64;
+        data.ctrl_mut()[5] = positions[9] as f64;
+        data.ctrl_mut()[8] = positions[10] as f64;
+        data.ctrl_mut()[11] = positions[11] as f64;
+
+        // Sync MuJoCo
+        data.step();
+        viewer.sync_data(&mut data);
+        viewer.render();
 
         thread::sleep(Duration::from_millis(5));
     }
@@ -98,7 +156,7 @@ impl Quadruped {
     
     // Allows the pose of the entire robot to be gotten for simulation, logging,
     // etc.
-    pub fn get_pose_array(self) -> [f32; 12] {
+    pub fn get_pose_array(&self) -> [f32; 12] {
         let fl_p = self.front_left.pose.get_pose_rad();
         let fr_p = self.front_right.pose.get_pose_rad();
         let bl_p = self.back_left.pose.get_pose_rad();
@@ -164,10 +222,10 @@ impl Leg {
 
         // get new current pose based off of new targs
         let cpose: (f32, f32, f32) = ik::leg_ik(ctargs.0, ctargs.1, ctargs.2).unwrap();
-        // ^ again, if this panics, I would prefer it crashes the program as its the fastest
-        // way to stop sending packets to the motor
+        // when this fails to unwrap the program will crash under a panic. good.
+        // the motors will stop receiving commands
 
-        // update the pose to the current pose
         self.pose.set_pose_rad(cpose.0, cpose.1, cpose.2);
+
     }
 }
