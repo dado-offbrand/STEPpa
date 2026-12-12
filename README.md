@@ -13,12 +13,15 @@ Power distribution: power_dist from MJbots<br>
 Weight: TBD, still adding components.<br>
 Lower leg actuation method: Tensioned GT3 belt<br>
 
+**Quadruped controller:**<br>
+The controller connects to the RPI's SSID hosted via an AP, or my laptop's
+hotspot that the RPI also connects to. The controller is an Abernic
+retro gaming handheld that was flashed with Handtop so that it is a tiny gamepad
+with a screen that can provide telementry. The range is limited by the WiFi connection, but that is a tradeoff I am willing to make and in the future I may use
+ESP32s between the robot and handheld with some sort of antenna for long range telementry. The UI is in a seperate, private repository and is programmed in rust.
+
 **Quadruped programming:**<br>
-The main quadruped class has four legs defined, which all have trajectory planners defined. In order to fully cycle the movement and get the angles
-for each motor, I update the gait which updates each trajectory planner based on the current gait, then I can get an array with all of the angles
-in a specified order. This was made to be very modular and separated whichis why there are so many components, but through development, many old 
-functions have been left and the code is less efficient than it could be, especially with it being in python. In the future I'll likely convert 
-to C++ for the IK functions, and maybe try rust just for giggles.<br>
+This will be redone eventually, the code is undergoing very heavy changes.<br>
 
 **Simulation Environment:**<br>
 I used Nvidia's Isaac Sim before switching to MuJoCo. I left the Isaac Sim assets in case I need them in the future, although, I do not think I will be doing

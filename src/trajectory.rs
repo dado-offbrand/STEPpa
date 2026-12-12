@@ -6,7 +6,7 @@ mod test {
     #[test]
     pub fn trajectory_dump() {
         let mut step_points: [(f32, f32, f32); 199] = [(0.0, 0.0, 0.0); 199];
-        let mut trajectory: CycloidTrajectory3D = CycloidTrajectory3D::new(0.0, 0.0, 0.1);
+        let mut trajectory: CycloidTrajectory3D = CycloidTrajectory3D::new(0.0, 0.0, 0.1, 0.3);
 
         for i in 0..199 {
             let point: (f32, f32, f32) = trajectory.cycle(-0.09, 0.09, -0.045435, 0.07, -0.22, -0.22);
@@ -40,18 +40,23 @@ impl CycloidTrajectory3D {
     pub const PI: f32 = std::f32::consts::PI;
     // ^ makes code more readable for refs to PI
     
-    pub fn new(phase_offset: f32, forward_offset: f32, height_offset: f32) -> Self {
+    pub fn new(phase_offset: f32, forward_offset: f32, lateral_offset: f32, height_offset: f32) -> Self {
         CycloidTrajectory3D {
             start_x: -0.09,
             end_x: 0.09 + forward_offset,
-            start_y: 0.0,
-            end_y: 0.0,
+            start_y: lateral_offset,
+            end_y: lateral_offset,
             z_base: -0.22 + height_offset,
             step_height: 0.03,
-            dt: 0.01,
-            phase: 0.0 + phase_offset,
-            duty_cycle: 0.6
+            dt: 0.0125, // used to be .1 before timing change
+            phase: phase_offset,
+            duty_cycle: 0.4, // changes the overlap between all 4 legs on/off ground at the same time
         }
+    }
+
+    // Returns private z-base variable
+    pub fn z_base(&self) -> f32 {
+        return self.z_base;
     }
 
     // Sets offset for adjusting gait trajectory or phase
@@ -63,7 +68,20 @@ impl CycloidTrajectory3D {
     }
 
     // Every time this function is called, the trajectory is cycled one step on 
-    // a phase (not a physical step, like a time step)
+    // a phase (not a physical step, like a time step). Cycles with default values
+    pub fn cycle_default(&mut self) -> (f32, f32, f32) {
+        self.cycle(
+            self.start_x,
+            self.end_x,
+            self.start_y,
+            self.end_y,
+            self.z_base,
+            self.z_base,
+        )
+    }
+
+    // Every time this function is called, the trajectory is cycled one step on 
+    // a phase (not a physical step, like a time step). Cycles with custom values
     pub fn cycle (&mut self, x1: f32, x2: f32, y1: f32, y2: f32, z1: f32, z2: f32) -> (f32, f32, f32) {
         let t: f32 = self.phase % 1.0;
         let x: f32;
