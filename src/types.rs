@@ -59,7 +59,7 @@ pub struct Pose {
 }
 
 impl Pose {
-    // Constructor that creates a new pose
+    // Constructor that creates a new pose. STORED IN RADIANS
     pub fn new (shoulder:f32, upper:f32, lower:f32) -> Self {
         Pose {
             shoulder:shoulder,
@@ -83,24 +83,26 @@ impl Pose {
         self.lower = lower;
     }
 
-    // Set entire pose (DEGREES)
+    // Set entire pose (DEGREES). Inputs radians
     pub fn set_pose_deg(&mut self, shoulder:f32, upper:f32, lower:f32) {
-        self.set_shoulder(shoulder);
-        self.set_upper(upper);
-        self.set_lower(lower);
-    }
-
-    // Set entire pose (RADIANS)
-    pub fn set_pose_rad(&mut self, shoulder:f32, upper:f32, lower:f32) {
         self.set_shoulder(shoulder.to_radians());
         self.set_upper(upper.to_radians());
         self.set_lower(lower.to_radians());
     }
 
+    // Set entire pose (RADIANS). Inputs radians
+    pub fn set_pose_rad(&mut self, shoulder:f32, upper:f32, lower:f32) {
+        self.set_shoulder(shoulder);
+        self.set_upper(upper);
+        self.set_lower(lower);
+    }
+
     // Get entire pose as shoulder, upper, lower (DEGREES)
     pub fn get_pose_deg(&self) -> [f32; 3] {
         let array: [f32; 3] = [
-            self.shoulder, self.upper, self.lower,
+            self.shoulder.to_degrees(), 
+            self.upper.to_degrees(), 
+            self.lower.to_degrees(),
         ];
 
         return array;
@@ -109,9 +111,9 @@ impl Pose {
     // Get entire pose as shoulder, upper, lower (RADIAN)
     pub fn get_pose_rad(&self) -> [f32; 3] {
         let array: [f32; 3] = [
-            self.shoulder.to_radians(),
-            self.upper.to_radians(),
-            self.lower.to_radians(),
+            self.shoulder,
+            self.upper,
+            self.lower,
         ];
 
         return array;

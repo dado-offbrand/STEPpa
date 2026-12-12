@@ -20,6 +20,33 @@ use std::time::{Duration, Instant};
 use mujoco_rs::prelude::*;
 use mujoco_rs::viewer::MjViewer;
 
+#[derive(Debug, Default)]
+struct StickInput {
+    lx: f32,
+    ly: f32,
+    rx: f32,
+    ry: f32,
+}
+
+fn parse_sticks(packet: &str) -> StickInput {
+    let mut input = StickInput::default();
+
+    for pair in packet.trim().split(',') {
+        // split_once splits on the FIRST colon, safely ignoring extra colons if any exist
+        if let Some((key, val)) = pair.split_once(':') {
+            match key.trim() {
+                "LX" => input.lx = val.trim().parse().unwrap_or(0.0),
+                "LY" => input.ly = val.trim().parse().unwrap_or(0.0),
+                "RX" => input.rx = val.trim().parse().unwrap_or(0.0),
+                "RY" => input.ry = val.trim().parse().unwrap_or(0.0),
+                _ => {} // Ignore ARM, ESTOP, MODE, BTN, etc. for now
+            }
+        }
+    }
+
+    input
+}
+
 fn main() {
     print!("Enter handheld IP [default: handtop.local]: ");
     let _ = io::stdout().flush();
@@ -51,40 +78,59 @@ fn main() {
     let mut last_telemetry = Instant::now() - Duration::from_secs(1);
     let mut was_connected = false;
 
-    loop {
-        // kill if MuJoCo viewer gets closed
-        if !viewer.running() {
-            break;
-        }
+    // MuJoCo timing vars
+    let control_dt = Duration::from_millis(10);
+    let physics_dt = model.opt().timestep.max(0.001);
+    let physics_substeps = ((control_dt.as_secs_f64() / physics_dt).round() as usize).max(1);
+    let mut next_tick = Instant::now();
 
-        // get newest packet
+    while (viewer.running()) {
+        let tick_start = Instant::now();
+
+        // Networking RX
         if let Some(msg) = link.get_new_message() {
-            println!("RX: {}", msg);
-            // TODO: parse the packet info and modify any properties on
-            // the quadruped necessary
+            let sticks: StickInput = parse_sticks(&msg);
 
+            if (sticks.ly > 0.1) {
+                quad.forward_vector = -1.0;
+            } else if (sticks.ly < -0.1) {
+                quad.forward_vector = 1.0;
+            } else if (!(quad.forward_vector == 0.0)) {
+                quad.forward_vector = 0.0;
+            }
 
+            if (sticks.lx > 0.1) {
+                quad.side_vector = 1.0;
+            } else if (sticks.lx < -0.1) {
+                quad.side_vector = -1.0;
+            } else if (!(quad.side_vector == 0.0)) {
+                quad.side_vector = 0.0;
+            }
+
+            // Debug prints for telemetry statistics
+            //println!("RX: {}", msg);
+            //println!("LX: {}, LY: {}, RX: {}, RY: {}", sticks.lx, sticks.ly, sticks.rx, sticks.ry);
+            //println!("forward vector: {}, side vector: {}", quad.forward_vector, quad.side_vector);
+            
+            // Example packet
+            // RX: ARM:0,ESTOP:0,SWING_HGT:0.030,MODE:Stand Up,LX:0.00,LY:0.00,RX:0.00,RY:0.00,BTN:512
         }
 
-        // failsafe for controller connection fail
+        // Networking failsafe
         let connected = link.is_connected();
-        if !connected {
-            if was_connected {
-                println!("WARNING: I am lazy and haven't made this yet");
-            }
-            // make quadruped go to rest mode then software trigger power_dist estop
-            // also change the comment above TODO
+        if !connected && was_connected {
+            println!("WARNING: Handheld connection lost!");
         }
         was_connected = connected;
 
-        // Send info to handheld every 200ms
+        // Networking TX
+        // TODO TX TELEMETRY IS JUST A FAKE MESSAGE.
         if last_telemetry.elapsed() >= Duration::from_millis(200) {
             last_telemetry = Instant::now();
             link.send_message("FWD:0.15,SIDE:-0.05,HGT:0.220,ROT:0.000,VOLT:18.2,AMP:5.5");
-            // TODO make the information being sent..real
         }
 
-        // Sync quadruped
+        // Quadruped controller updates
         quad.update();
         let positions: [f32; 12] = quad.get_pose_array();
         
@@ -107,12 +153,25 @@ fn main() {
         data.ctrl_mut()[8] = positions[10] as f64;
         data.ctrl_mut()[11] = positions[11] as f64;
 
-        // Sync MuJoCo
-        data.step();
+        // Step MuJoCo data
+        for _ in 0..physics_substeps {
+            data.step();
+        }
+
+        // Sync MuJoCo viewer
         viewer.sync_data(&mut data);
         viewer.render();
 
-        thread::sleep(Duration::from_millis(5));
+        // Sleep remaining time in 10ms
+        next_tick += control_dt;
+        let now = Instant::now();
+        if next_tick > now {
+            thread::sleep(next_tick - now);
+        } else {
+            next_tick = now;
+        }
+
+
     }
 }
 
@@ -121,10 +180,9 @@ struct Quadruped {
     front_left: Leg,
     front_right: Leg,
     back_right: Leg,
-    movement_vector: i32,
-    forward_vector: i32,
-    side_vector: i32,
-    rotational_vector: i32,
+    forward_vector: f32,
+    side_vector: f32,
+    rotational_vector: f32,
     stride: f32,
     rotational_stride: f32,
 }
@@ -132,14 +190,13 @@ struct Quadruped {
 impl Quadruped {
     pub fn new() -> Self {
         Quadruped {
-            back_left: Leg::new("Back Left", 0.0, 0.0, 0.01),
-            front_left: Leg::new("Front Left", 0.5, 0.0, 0.01),
-            front_right: Leg::new("Front Right", 0.0, 0.0, 0.01),
-            back_right: Leg::new("Back Right", 0.5, 0.0, 0.01),
-            movement_vector: 1,
-            forward_vector: 0,
-            side_vector: 0,
-            rotational_vector: 0,
+            back_left: Leg::new("Back Left", 0.0, 0.0, 0.045435, 0.03),
+            front_left: Leg::new("Front Left", 0.5, 0.0, 0.045435, 0.01),
+            front_right: Leg::new("Front Right", 0.0, 0.0, 0.045435, 0.01),
+            back_right: Leg::new("Back Right", 0.5, 0.0, 0.045435, 0.03),
+            forward_vector: 0.0,
+            side_vector: 0.0,
+            rotational_vector: 0.0,
             stride: 0.03,
             rotational_stride: 0.03,
         }
@@ -147,10 +204,10 @@ impl Quadruped {
 
     // Updates every leg in the quadruped for a tick of its state
     pub fn update(&mut self) {
-        self.back_left.update();
-        self.front_left.update();
-        self.front_right.update();
-        self.back_right.update();
+        self.back_left.update(self.forward_vector, self.side_vector, self.stride, self.rotational_vector, self.rotational_stride);
+        self.front_left.update(self.forward_vector, self.side_vector, self.stride, self.rotational_vector, self.rotational_stride);
+        self.front_right.update(self.forward_vector, self.side_vector, self.stride, self.rotational_vector, self.rotational_stride);
+        self.back_right.update(self.forward_vector, self.side_vector, self.stride, self.rotational_vector, self.rotational_stride);
     }
 
     
@@ -170,20 +227,6 @@ impl Quadruped {
 
         return pose;
     }
-
-    // OLD GAIT CODE THAT NEEDS IMPLEMENTED?
-    // Returns the x/y beginning/end target xy position for the feet
-    // to account for quadruped rotation. This is a cheap alternate
-    // to a full IK model.
-    // pub fn get_xy_ctargs(&self) -> {
-    //     // returns an array of 4-tuple pairs for each leg in order
-    //     // figure out how to define that.... tuple([f32;4]) somehow?
-    // }
-
-    // pub fn cycle(&self) -> [f32; 12] {
-    //     // code is less simple here because tp's are no longer
-    //     // stored in an array. that is probably fine for now
-    // }
 }
 
 struct Leg {
@@ -194,14 +237,14 @@ struct Leg {
 }
 
 impl Leg {
-    pub fn new(group: &str, phase_offset: f32, forward_offset: f32, height_offset: f32) -> Self {
+    pub fn new(group: &str, phase_offset: f32, forward_offset: f32, lateral_offset: f32, height_offset: f32) -> Self {
         let pose: Pose = Pose::new(0.0, ik::UN, ik::LN);
         let pose_arr = pose.get_pose_rad();
-        let temp_targs: (f32, f32, f32) = ik::leg_ik(pose_arr[0], pose_arr[1], pose_arr[2]).unwrap();
+        let temp_targs: (f32, f32, f32) = ik::leg_fk(pose_arr[0], pose_arr[1], pose_arr[2]);
         // ^ if this fails and panics, I want the entire program to crash and stop sending info
         // to the motor.
-        let targs: Target = Target::new(temp_targs.0, temp_targs.1, temp_targs.2);
-        let trajectory: CycloidTrajectory3D = CycloidTrajectory3D::new(phase_offset, forward_offset, height_offset);
+        let targs: Target = Target::new(temp_targs.0, temp_targs.1, temp_targs.2);        
+        let trajectory: CycloidTrajectory3D = CycloidTrajectory3D::new(phase_offset, forward_offset, lateral_offset, height_offset);
 
         Leg {
             pose: pose,
@@ -212,10 +255,50 @@ impl Leg {
     }
 
     // Updates the entire leg 
-    pub fn update(&mut self) {
-        // current targs
-        //let ctargs: (f32, f32, f32) = self.trajectory.cycle(ARGS HERE PUT ARGS HERE);
-        let ctargs: (f32, f32, f32) = (0.0, 0.0, 0.0);
+    pub fn update(&mut self, forward_vector: f32, side_vector: f32, stride: f32, rotational_vector: f32, rotational_stride: f32) {
+        // current stride
+        let cstride: f32 = if forward_vector == 0.0 && side_vector == 0.0 { 0.0 } else { stride };
+
+        // directly under shoulder
+        let base_y: f32 = 0.045435;
+        let base_x: f32 = 0.0;
+
+        // left and right movement
+        // NOTE logically, stride of 0 results in no y movement     
+        let stride_y: f32 = cstride * side_vector;
+        
+        // left legs
+        let left_start: f32 = base_y - stride_y;
+        let left_end: f32 = base_y + stride_y;
+        
+        // right legs
+        let right_start: f32 = base_y + stride_y;
+        let right_end: f32 = base_y - stride_y;
+
+        // forward and backward movement
+        let stride_x: f32 = cstride * forward_vector;
+
+        let front_start: f32 = base_x - stride_x;
+        let mut front_end_left: f32 = base_x + stride_x;
+        let mut front_end_right: f32 = base_x + stride_x;
+
+        if (rotational_vector == -1.0) {
+            front_end_left += (rotational_stride);
+            front_end_right -= (rotational_stride);
+        } else if (rotational_vector == 1.0) {
+            front_end_left -= (rotational_stride);
+            front_end_right += (rotational_stride);
+        }
+
+        // cycle with those ctargs
+        let ctargs: (f32, f32, f32) = self.trajectory.cycle(
+            front_start, 
+            front_end_left, 
+            left_start,
+            left_end,
+            self.trajectory.z_base(),
+            self.trajectory.z_base(),
+        );
 
         // update self.targs based off of new targs
         self.targs.set(ctargs.0, ctargs.1, ctargs.2);
@@ -226,6 +309,5 @@ impl Leg {
         // the motors will stop receiving commands
 
         self.pose.set_pose_rad(cpose.0, cpose.1, cpose.2);
-
     }
 }
