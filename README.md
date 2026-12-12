@@ -6,7 +6,7 @@ is pretty much the only "documentation" that exists in this repository for infor
 
 **Quadruped specs:**<br>
 Motors: Steadywin GIM6010-8, 5Nm continuous, 11Nm peak, 24v nominal<br>
-Motor Controllers: Moteus r4.11, awaiting release of r5 to convert my quadruped to these instead.<br>
+Motor Controllers: Moteus r4.11<br>
 Battery: Milwaukee M18 drill battery (a high output/capacity variant)<br>
 Compute: RPI4 with pi3hat from MJbots<br>
 Power distribution: power_dist from MJbots<br>
